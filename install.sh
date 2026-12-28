@@ -467,7 +467,7 @@ install() {
     echo "==> Staging plugin files..."
     rm -rf "$PLUGIN_DEST.new"
     mkdir -p "$PLUGIN_DEST.new"
-    cp "$PROJECT_DIR/manifest.json" "$PROJECT_DIR/Kheetsheet.qml" "$PROJECT_DIR/i18n.js" "$PLUGIN_DEST.new/"
+    cp "$PROJECT_DIR/manifest.json" "$PROJECT_DIR/Kheetsheet.qml" "$PROJECT_DIR/i18n.js" "$PROJECT_DIR/session.py" "$PLUGIN_DEST.new/"
 
     echo "==> Staging daemon..."
     rm -rf "$DAEMON_DEST.new"

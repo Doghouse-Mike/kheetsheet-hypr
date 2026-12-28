@@ -32,7 +32,9 @@ MAX_CHILDREN_PER_NODE = 500
 MAX_SHORTCUTS = 1000
 MAX_STRING_LEN = 300
 
-SESSION_TOKEN_TTL = 20.0
+# Long enough to read the list before picking something. The token is also tied
+# to the caller's D-Bus connection, which the panel closes when it closes.
+SESSION_TOKEN_TTL = 300.0
 
 MENU_ROLES = {"menu", "menu item", "check menu item", "radio menu item"}
 MENU_BAR_ROLE = "menu bar"

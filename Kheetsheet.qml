@@ -6,13 +6,13 @@ import qs.Commons
 import "i18n.js" as I18n
 
 // Overlay plugin: shows the currently focused app's real keyboard shortcuts,
-// pulled live from com.kheetsheet.Daemon (this project's own AT-SPI-reading
+// pulled live from com.kheetsheet.HyprDaemon (this project's own AT-SPI-reading
 // D-Bus service, ported from https://github.com/Doghouse-Mike/kheetsheet).
-// Talks to the daemon over `busctl --json=short` rather than a direct D-Bus
-// binding: Quickshell has no generic D-Bus client QML type (checked - only
-// Quickshell.DBusMenu exists, which is special-purpose), and this is the
-// same "shell out, parse JSON" idiom sinkeat.keysmith already uses for its
-// own helper binaries.
+// Talks to the daemon through session.py rather than a direct D-Bus binding:
+// Quickshell has no generic D-Bus client QML type (checked - only
+// Quickshell.DBusMenu exists, which is special-purpose). One session.py runs
+// per open and holds one D-Bus connection, because the daemon only accepts an
+// action from the connection that fetched the shortcuts.
 Item {
   id: root
 
@@ -31,11 +31,8 @@ Item {
   // open() session, successful or not, so the offer isn't repeated after
   // a failure within the same sitting.
   property bool nativeAttempted: false
-  // Single-use capability token minted by the daemon's GetShortcuts() and
-  // required by InvokeShortcut/TryNativeOverlay - see __main__.py's
-  // _consume_token(). Cleared on every open()/fetch failure so a stale
-  // token can never be reused across sessions.
-  property string sessionToken: ""
+  // The running session.py for the current open(), or null.
+  property var session: null
   // True when the current item list came from the terminal builtin-keymap
   // fallback (see terminal_shortcuts.py), not the app's own real
   // accessibility data - surfaced so the header can say so honestly, same
@@ -123,81 +120,117 @@ Item {
     }
   }
 
-  Process {
-    id: fetchProc
-    command: ["busctl", "--user", "--json=short", "call",
-              "com.kheetsheet.Daemon", "/KheetSheet",
-              "com.kheetsheet.Daemon", "GetShortcuts"]
-    stdout: StdioCollector { id: fetchOut }
-    stderr: StdioCollector { id: fetchErr }
-    onExited: function (exitCode) {
-      root.loading = false
-      fetchTimeout.stop()
-      if (exitCode !== 0) {
-        root.loadError = I18n.tr("daemon_unreachable")
-        root.appName = ""
-        root.items = []
-        root.sessionToken = ""
-        root.builtinSource = false
-        rebuildModel()
-        return
-      }
-      try {
-        if (fetchOut.text.length > root.maxResponseChars)
-          throw new Error("response too large")
-        var envelope = JSON.parse(fetchOut.text)
-        var payload = JSON.parse(envelope.data[0])
-        root.appName = typeof payload.app === "string" ? payload.app : ""
-        root.items = clampItems(payload.items)
-        root.sessionToken = typeof payload.token === "string" ? payload.token : ""
-        root.builtinSource = payload.source === "builtin"
-        root.loadError = root.appName === "" ? I18n.tr("no_active_window") : ""
-      } catch (e) {
-        root.loadError = I18n.tr("parse_error")
-        root.appName = ""
-        root.items = []
-        root.sessionToken = ""
-        root.builtinSource = false
-      }
+  function fail(message) {
+    root.loadError = message
+    root.appName = ""
+    root.items = []
+    root.builtinSource = false
+    rebuildModel()
+  }
+
+  function handleShortcuts(line) {
+    root.loading = false
+    fetchTimeout.stop()
+    try {
+      if (line.length > root.maxResponseChars)
+        throw new Error("response too large")
+      var payload = JSON.parse(line)
+      root.appName = typeof payload.app === "string" ? payload.app : ""
+      root.items = clampItems(payload.items)
+      root.builtinSource = payload.source === "builtin"
+      root.loadError = root.appName === "" ? I18n.tr("no_active_window") : ""
       rebuildModel()
+    } catch (e) {
+      endSession()
+      fail(I18n.tr("parse_error"))
     }
   }
 
-  // Kills a hung `busctl` call rather than letting it (and the panel's
-  // "loading" state) sit forever if the daemon is wedged or unreachable in
-  // a way that doesn't fail fast.
+  // One session.py process. The first line it prints is the shortcut list, the
+  // second is the result of the one action it was sent. A session that has been
+  // replaced by a newer open() may still finish its action, but no longer
+  // touches the panel.
+  Component {
+    id: sessionComponent
+
+    Process {
+      id: proc
+      property bool fetched: false
+      property bool finished: false
+      // "" until an action is sent, then "invoke" or "native".
+      property string action: ""
+
+      command: ["/usr/bin/python3", "-I",
+                decodeURIComponent(Qt.resolvedUrl("session.py").toString().replace(/^file:\/\//, ""))]
+      stdinEnabled: true
+      stdout: SplitParser {
+        onRead: function (line) {
+          if (proc.finished) return
+          if (!proc.fetched) {
+            proc.fetched = true
+            if (root.session === proc) root.handleShortcuts(line)
+          } else if (proc.action === "native") {
+            proc.finished = true
+            if (root.session === proc) root.handleNativeResult(line)
+          } else if (proc.action === "invoke") {
+            proc.finished = true
+            if (line !== '{"ok": true}')
+              console.warn("kheetsheet: the shortcut was not run")
+          }
+        }
+      }
+      onExited: function (exitCode) {
+        if (root.session === proc) {
+          root.session = null
+          if (!proc.fetched) {
+            root.loading = false
+            fetchTimeout.stop()
+            root.fail(I18n.tr("daemon_unreachable"))
+          } else if (proc.action === "native" && !proc.finished) {
+            root.handleNativeResult("")
+          }
+        }
+        if (proc.action === "invoke" && !proc.finished)
+          console.warn("kheetsheet: the shortcut was not run, exit code", exitCode)
+        proc.destroy()
+      }
+    }
+  }
+
+  // Ends the current session, unless it's still carrying out an action: that
+  // one is left to finish, and exits by itself (session.py has timeouts).
+  function endSession() {
+    var proc = root.session
+    if (!proc || proc.action !== "") return
+    root.session = null
+    proc.running = false
+  }
+
+  function sendAction(action, line) {
+    var proc = root.session
+    if (!proc || !proc.fetched || proc.action !== "") return false
+    proc.action = action
+    proc.write(line + "\n")
+    return true
+  }
+
+  // Kills a hung session rather than letting it (and the panel's "loading"
+  // state) sit forever if the daemon is wedged or unreachable in a way that
+  // doesn't fail fast.
   Timer {
     id: fetchTimeout
     interval: 3000
     onTriggered: {
-      if (fetchProc.running) {
-        fetchProc.running = false
-        root.loading = false
-        root.loadError = I18n.tr("daemon_unreachable")
-        root.appName = ""
-        root.items = []
-        root.sessionToken = ""
-        root.builtinSource = false
-        rebuildModel()
-      }
+      if (!root.loading) return
+      root.loading = false
+      endSession()
+      fail(I18n.tr("daemon_unreachable"))
     }
-  }
-
-  Process {
-    id: invokeProc
-    command: ["busctl", "--user", "call",
-              "com.kheetsheet.Daemon", "/KheetSheet",
-              "com.kheetsheet.Daemon", "InvokeShortcut", "si", "", "0"]
   }
 
   function activate(itemIndex) {
     if (itemIndex < 0 || itemIndex >= root.items.length) return
-    if (!root.sessionToken) { root.dismiss(); return }
-    invokeProc.command = ["busctl", "--user", "call",
-                          "com.kheetsheet.Daemon", "/KheetSheet",
-                          "com.kheetsheet.Daemon", "InvokeShortcut", "si",
-                          root.sessionToken, String(itemIndex)]
-    invokeProc.running = true
+    sendAction("invoke", "invoke " + itemIndex)
     root.dismiss()
   }
 
@@ -219,86 +252,71 @@ Item {
   // it just triggers the app's own native shortcuts overlay and leaves it
   // on screen, unthemed, for the user to close themselves. Kheetsheet only
   // reopens itself here if the attempt failed outright, to report why.
-  Process {
-    id: nativeProc
-    command: ["busctl", "--user", "--json=short", "call",
-              "com.kheetsheet.Daemon", "/KheetSheet",
-              "com.kheetsheet.Daemon", "TryNativeOverlay", "s", ""]
-    stdout: StdioCollector { id: nativeOut }
-    onExited: function (exitCode) {
-      root.loading = false
-      nativeTimeout.stop()
-      var ok = false
-      var shown = true
-      var errorCode = "daemon_unreachable"
-      var errorApp = ""
-      var errorRaw = ""
-      if (exitCode === 0) {
-        try {
-          if (nativeOut.text.length > root.maxResponseChars)
-            throw new Error("response too large")
-          var envelope = JSON.parse(nativeOut.text)
-          var payload = JSON.parse(envelope.data[0])
-          ok = payload.ok === true
-          shown = payload.shown !== false
-          errorCode = typeof payload.error_code === "string" ? payload.error_code : ""
-          errorApp = typeof payload.app === "string" ? payload.app : ""
-          errorRaw = typeof payload.error === "string" ? payload.error : ""
-        } catch (e) {
-          errorCode = "parse_error"
-        }
+  function handleNativeResult(line) {
+    root.loading = false
+    nativeTimeout.stop()
+    var ok = false
+    var shown = true
+    var errorCode = "daemon_unreachable"
+    var errorApp = ""
+    var errorRaw = ""
+    if (line) {
+      try {
+        if (line.length > root.maxResponseChars)
+          throw new Error("response too large")
+        var payload = JSON.parse(line)
+        ok = payload.ok === true
+        shown = payload.shown !== false
+        errorCode = typeof payload.error_code === "string" ? payload.error_code : ""
+        errorApp = typeof payload.app === "string" ? payload.app : ""
+        errorRaw = typeof payload.error === "string" ? payload.error : ""
+      } catch (e) {
+        errorCode = "parse_error"
       }
-      if (!ok) {
-        root.opened = true
-        root.loadError = resolveDaemonError(errorCode, errorApp, errorRaw)
-        rebuildModel()
-        Qt.callLater(function () { keyCatcher.forceActiveFocus() })
-      } else if (!shown) {
-        // The send succeeded but no new window showed up - most likely
-        // this app has no shortcuts overlay of its own. Reopen and say so
-        // plainly instead of just leaving the user looking at their desktop.
-        root.opened = true
-        root.loadError = I18n.tr("no_shortcuts_to_display", {
-          reason: resolveDaemonError(errorCode, errorApp, errorRaw)
-        })
-        rebuildModel()
-        Qt.callLater(function () { keyCatcher.forceActiveFocus() })
-      }
+    }
+    if (!ok) {
+      root.opened = true
+      root.loadError = resolveDaemonError(errorCode, errorApp, errorRaw)
+      rebuildModel()
+      Qt.callLater(function () { keyCatcher.forceActiveFocus() })
+    } else if (!shown) {
+      // The send succeeded but no new window showed up - most likely
+      // this app has no shortcuts overlay of its own. Reopen and say so
+      // plainly instead of just leaving the user looking at their desktop.
+      root.opened = true
+      root.loadError = I18n.tr("no_shortcuts_to_display", {
+        reason: resolveDaemonError(errorCode, errorApp, errorRaw)
+      })
+      rebuildModel()
+      Qt.callLater(function () { keyCatcher.forceActiveFocus() })
     }
   }
 
   // Kills a hung native-overlay attempt (daemon wedged mid focus-cycle, or
-  // busctl itself stuck) instead of leaving the panel hidden indefinitely
+  // session.py itself stuck) instead of leaving the panel hidden indefinitely
   // with no way back in.
   Timer {
     id: nativeTimeout
     interval: 6000
     onTriggered: {
-      if (nativeProc.running) {
-        nativeProc.running = false
-        root.loading = false
-        root.opened = true
-        root.loadError = I18n.tr("daemon_unreachable")
-        rebuildModel()
-        Qt.callLater(function () { keyCatcher.forceActiveFocus() })
-      }
+      var proc = root.session
+      if (!proc || proc.action !== "native") return
+      root.session = null
+      proc.running = false
+      handleNativeResult("")
     }
   }
 
   function tryNativeOverlay() {
     if (root.nativeAttempted) return
-    if (!root.sessionToken) return
+    if (!sendAction("native", "native")) return
     root.nativeAttempted = true
     root.loading = true
     root.loadError = ""
     // Release exclusive keyboard focus (hides this panel) so the target
     // app can actually receive the synthetic keypress the daemon is about
-    // to send it. Only reopened by nativeProc.onExited on failure.
+    // to send it. Only reopened by handleNativeResult() on failure.
     root.opened = false
-    nativeProc.command = ["busctl", "--user", "--json=short", "call",
-              "com.kheetsheet.Daemon", "/KheetSheet",
-              "com.kheetsheet.Daemon", "TryNativeOverlay", "s", root.sessionToken]
-    nativeProc.running = true
     nativeTimeout.restart()
   }
 
@@ -310,20 +328,23 @@ Item {
     root.loadError = ""
     root.loading = true
     root.nativeAttempted = false
-    root.sessionToken = ""
     root.builtinSource = false
     listModel.clear()
     root.selectedIndex = -1
-    fetchProc.running = true
+    endSession()
+    nativeTimeout.stop()
+    root.session = sessionComponent.createObject(root, { running: true })
     fetchTimeout.restart()
     Qt.callLater(function () { keyCatcher.forceActiveFocus() })
   }
 
   function close() {
+    endSession()
     root.opened = false
   }
 
   function dismiss() {
+    endSession()
     root.opened = false
     if (root.shell && typeof root.shell.hide === "function")
       root.shell.hide((root.manifest && root.manifest.id) || "doghouse-mike.kheetsheet")

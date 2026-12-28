@@ -29,9 +29,9 @@ from .terminal_shortcuts import (
     is_known_terminal_class,
 )
 
-BUS_NAME = "com.kheetsheet.Daemon"
+BUS_NAME = "com.kheetsheet.HyprDaemon"
 OBJECT_PATH = "/KheetSheet"
-IFACE = "com.kheetsheet.Daemon"
+IFACE = "com.kheetsheet.HyprDaemon"
 
 
 class KheetSheetService(dbus.service.Object):
