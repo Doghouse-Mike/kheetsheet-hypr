@@ -2,7 +2,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
 import QtQuick
-import qs.Commons
+import qs.Commons as Commons
 import "i18n.js" as I18n
 
 // Overlay plugin: shows the currently focused app's real keyboard shortcuts,
@@ -46,13 +46,13 @@ Item {
   readonly property int maxItems: 2000
   readonly property int maxStringLen: 200
 
-  property color background: Color.menu.background
-  property color foreground: Color.menu.text
-  property color borderColor: Color.menu.border
-  property color scrim: Color.menu.scrim
-  property color selectedBackground: Color.menu.selectedBackground
-  property color selectedText: Color.menu.selectedText
-  property string fontFamily: Style.font.menuFamily
+  property color background: Commons.Color.menu.background
+  property color foreground: Commons.Color.menu.text
+  property color borderColor: Commons.Color.menu.border
+  property color scrim: Commons.Color.menu.scrim
+  property color selectedBackground: Commons.Color.menu.selectedBackground
+  property color selectedText: Commons.Color.menu.selectedText
+  property string fontFamily: Commons.Style.font.menuFamily
 
   readonly property var filtered: {
     var q = root.filterText.toLowerCase()
@@ -347,7 +347,7 @@ Item {
     endSession()
     root.opened = false
     if (root.shell && typeof root.shell.hide === "function")
-      root.shell.hide((root.manifest && root.manifest.id) || "doghouse-mike.kheetsheet")
+      root.shell.hide((root.manifest && root.manifest.id) || "doghouse-mike.kheetsheet-hypr")
   }
 
   function toggle() {
@@ -379,10 +379,10 @@ Item {
 
     Rectangle {
       id: card
-      width: Math.min(Style.space(520), panel.width - Style.gapsOut * 2)
-      height: Math.min(Style.space(600), panel.height - Style.gapsOut * 2)
+      width: Math.min(Commons.Style.space(520), panel.width - Commons.Style.gapsOut * 2)
+      height: Math.min(Commons.Style.space(600), panel.height - Commons.Style.gapsOut * 2)
       anchors.centerIn: parent
-      radius: Style.cornerRadius
+      radius: Commons.Style.cornerRadius
       color: root.background
       border.color: root.borderColor
       border.width: 1
@@ -391,8 +391,8 @@ Item {
 
       Column {
         anchors.fill: parent
-        anchors.margins: Style.spacing.panelPadding
-        spacing: Style.space(8)
+        anchors.margins: Commons.Style.spacing.panelPadding
+        spacing: Commons.Style.space(8)
 
         Text {
           width: parent.width
@@ -402,7 +402,7 @@ Item {
             + (root.builtinSource ? I18n.tr("builtin_keymap_suffix") : "")
           color: root.foreground
           font.family: root.fontFamily
-          font.pixelSize: Style.font.title
+          font.pixelSize: Commons.Style.font.title
         }
 
         Text {
@@ -435,7 +435,7 @@ Item {
         Column {
           visible: !root.loading && root.items.length === 0
           width: parent.width
-          spacing: Style.space(8)
+          spacing: Commons.Style.space(8)
 
           Text {
             width: parent.width
@@ -480,7 +480,7 @@ Item {
           id: list
           visible: !root.loading && root.items.length > 0
           width: parent.width
-          height: parent.height - Style.space(90)
+          height: parent.height - Commons.Style.space(90)
           clip: true
           model: listModel
           currentIndex: root.selectedIndex
@@ -489,11 +489,11 @@ Item {
           section.criteria: ViewSection.FullString
           section.delegate: Rectangle {
             width: list.width
-            height: Style.space(24)
+            height: Commons.Style.space(24)
             color: "transparent"
             Text {
               anchors.left: parent.left
-              anchors.leftMargin: Style.space(4)
+              anchors.leftMargin: Commons.Style.space(4)
               anchors.verticalCenter: parent.verticalCenter
               textFormat: Text.PlainText
               text: section
@@ -510,14 +510,14 @@ Item {
             required property string key
             required property int itemIndex
             width: ListView.view.width
-            height: Style.space(26)
+            height: Commons.Style.space(26)
             color: index === root.selectedIndex ? root.selectedBackground : "transparent"
 
             Text {
               anchors.left: parent.left
-              anchors.leftMargin: Style.space(10)
+              anchors.leftMargin: Commons.Style.space(10)
               anchors.right: shortcutText.left
-              anchors.rightMargin: Style.space(8)
+              anchors.rightMargin: Commons.Style.space(8)
               anchors.verticalCenter: parent.verticalCenter
               elide: Text.ElideRight
               textFormat: Text.PlainText
@@ -529,7 +529,7 @@ Item {
             Text {
               id: shortcutText
               anchors.right: parent.right
-              anchors.rightMargin: Style.space(10)
+              anchors.rightMargin: Commons.Style.space(10)
               anchors.verticalCenter: parent.verticalCenter
               textFormat: Text.PlainText
               text: key

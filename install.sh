@@ -2,7 +2,9 @@
 set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PLUGIN_ID="doghouse-mike.kheetsheet"
+PLUGIN_ID="doghouse-mike.kheetsheet-hypr"
+# The ID used before 0.2.0. Its copy can't talk to this version's daemon.
+LEGACY_PLUGIN_ID="doghouse-mike.kheetsheet"
 SERVICE_NAME="kheetsheet-hypr-daemon.service"
 PLUGIN_DEST="$HOME/.config/omarchy/plugins/$PLUGIN_ID"
 DAEMON_DEST="$HOME/.local/share/kheetsheet-hypr/daemon"
@@ -541,6 +543,17 @@ Then \`hyprctl reload\` to apply it.
 
 To remove everything this installed: $0 --uninstall
 EOF
+
+    if [ -e "$HOME/.config/omarchy/plugins/$LEGACY_PLUGIN_ID" ]; then
+        cat <<EOF
+
+NOTE: an older copy is still installed as $LEGACY_PLUGIN_ID, and no
+longer works with this version. To finish upgrading:
+  1. omarchy plugin remove $LEGACY_PLUGIN_ID
+  2. In ~/.config/hypr/bindings.lua, change $LEGACY_PLUGIN_ID to
+     $PLUGIN_ID, then run: hyprctl reload
+EOF
+    fi
 }
 
 cleanup_stale

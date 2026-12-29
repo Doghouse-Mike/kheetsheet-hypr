@@ -28,12 +28,14 @@ This installs the daemon as a systemd user service, copies the plugin into `~/.c
 omarchy plugin add https://github.com/Doghouse-Mike/kheetsheet-hypr
 ```
 
-This only clones this repo into `~/.config/omarchy/plugins/doghouse-mike.kheetsheet/` and enables the manifest - it does **not** run `install.sh`, so the backend daemon this plugin depends on won't be running yet and the overlay will always show "no shortcuts found." Run `./install.sh` from inside that cloned directory once, manually, to finish setup - it's safe to run it from there directly (it stages everything before touching that directory, and copies the daemon out to its own durable location first).
+This only clones this repo into `~/.config/omarchy/plugins/doghouse-mike.kheetsheet-hypr/` and enables the manifest - it does **not** run `install.sh`, so the backend daemon this plugin depends on won't be running yet and the overlay will always show "no shortcuts found." Run `./install.sh` from inside that cloned directory once, manually, to finish setup - it's safe to run it from there directly (it stages everything before touching that directory, and copies the daemon out to its own durable location first).
+
+**Upgrading from before 0.2.0?** The plugin ID changed from `doghouse-mike.kheetsheet` to `doghouse-mike.kheetsheet-hypr`. After running `./install.sh`, remove the old copy with `omarchy plugin remove doghouse-mike.kheetsheet`, change the ID in your `o.bind(...)` line in `~/.config/hypr/bindings.lua`, and run `hyprctl reload`.
 
 Test without a hotkey at all:
 
 ```
-omarchy-shell shell toggle doghouse-mike.kheetsheet '{}'
+omarchy-shell shell toggle doghouse-mike.kheetsheet-hypr '{}'
 ```
 
 ## Status
@@ -59,7 +61,7 @@ Early / in development. The daemon and plugin both work end-to-end on the machin
 
 Stops and removes the systemd service, removes the installed plugin and daemon copies, removes the `shell.json` entry, and (if kheetsheet was the one that turned it on - see [Privacy](#privacy)) offers to disable system accessibility again. Safe to run more than once. Then remove the `o.bind(...)` line you added for it from `~/.config/hypr/bindings.lua` and run `hyprctl reload` - that part's still manual, since this project doesn't touch your keybindings file on its own.
 
-(`--uninstall` needs this repo's `install.sh` present somewhere on disk - it's not itself installed anywhere. If you've already deleted your clone, the equivalent manual steps are: `systemctl --user disable --now kheetsheet-hypr-daemon.service`, remove `~/.config/systemd/user/kheetsheet-hypr-daemon.service`, `systemctl --user daemon-reload`, `omarchy plugin remove doghouse-mike.kheetsheet`, remove `~/.local/share/kheetsheet-hypr/`, and remove `~/.config/kheetsheet-hypr/`.)
+(`--uninstall` needs this repo's `install.sh` present somewhere on disk - it's not itself installed anywhere. If you've already deleted your clone, the equivalent manual steps are: `systemctl --user disable --now kheetsheet-hypr-daemon.service`, remove `~/.config/systemd/user/kheetsheet-hypr-daemon.service`, `systemctl --user daemon-reload`, `omarchy plugin remove doghouse-mike.kheetsheet-hypr`, remove `~/.local/share/kheetsheet-hypr/`, and remove `~/.config/kheetsheet-hypr/`.)
 
 ## Usage
 
