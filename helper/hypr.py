@@ -1,40 +1,46 @@
 import json
+import os
+import selectors
 import subprocess
+import time
 
 
 def run_hyprctl_bounded(args, max_bytes=1_000_000, timeout=2):
     """Run `hyprctl <args>` with a hard cap on stdout size and a deadline.
 
-    Window titles/classes come from whatever app happens to be focused, not
-    from anything this project controls - a hostile app could stuff an
-    enormous string into a title and hyprctl would report it verbatim.
-    subprocess.run's capture_output has no size limit of its own, so this
-    reads via communicate() (which already bounds wall-clock time via
-    `timeout`) and then rejects anything over `max_bytes` rather than
-    trusting the output to stay small.
+    Window titles come from whatever app is focused, so the output isn't
+    trusted to stay small. It's read in pieces, and hyprctl is killed as soon
+    as it goes over `max_bytes`, so no more than that is ever held.
     """
+    deadline = time.monotonic() + timeout
     try:
         proc = subprocess.Popen(
             ["hyprctl"] + args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
         )
     except Exception:
         return None
+    out = bytearray()
     try:
-        out, _ = proc.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        try:
-            proc.communicate(timeout=1)
-        except Exception:
-            pass
-        return None
+        with proc.stdout, selectors.DefaultSelector() as selector:
+            fd = proc.stdout.fileno()
+            selector.register(fd, selectors.EVENT_READ)
+            while True:
+                if not selector.select(max(0, deadline - time.monotonic())):
+                    return None
+                chunk = os.read(fd, min(65536, max_bytes + 1 - len(out)))
+                if not chunk:
+                    break
+                out += chunk
+                if len(out) > max_bytes:
+                    return None
+        if proc.wait(timeout=max(0.1, deadline - time.monotonic())) != 0:
+            return None
     except Exception:
-        proc.kill()
         return None
-    if proc.returncode != 0 or out is None:
-        return None
-    if len(out) > max_bytes:
-        return None
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
     return out.decode(errors="replace")
 
 
@@ -57,7 +63,7 @@ def get_active_window():
     except Exception:
         return None, None
     pid = data.get("pid")
-    app_id = data.get("class")
-    if not pid or pid < 0:
+    app_id = str(data.get("class") or "")[:300] or None
+    if not isinstance(pid, int) or pid <= 0:
         return None, app_id
     return pid, app_id

@@ -2,11 +2,10 @@ import os
 
 # Narrow, deliberately-scoped fallback for the one blind spot AT-SPI can
 # never see into: what's actually running inside a terminal (vim, tmux, a
-# REPL - all invisible to the accessibility tree). Approved in principle in
-# HANDOVER.md's 2026-09-02 note specifically as "detect nvim/tmux via the
+# REPL - all invisible to the accessibility tree). Scoped specifically as "detect nvim/tmux via the
 # focused terminal's child processes and show a small built-in keymap only
 # in that case" - explicitly NOT a general per-app catalog (that idea, and a
-# hardcoded list of Omarchy's own default keybinds, were both rejected there
+# hardcoded list of Omarchy's own default keybinds, were both rejected
 # as maintenance burdens this project's AT-SPI approach exists to avoid).
 # Borrows the /proc child-tree-walking technique from
 # https://github.com/fze-fze/omarchy-shortcut-sheet, not its hand-curated
@@ -27,7 +26,7 @@ KNOWN_TERMINAL_CLASSES = {
 }
 
 # Bounds on the /proc walk - matches the bounding principle used for AT-SPI
-# and hyprctl elsewhere in this project (see service.py, hypr.py): a
+# and hyprctl elsewhere in this project (see accessibility.py, hypr.py): a
 # process tree is attacker-influenceable (any process the user runs), so
 # none of this is trusted to stay small on its own.
 MAX_PROC_SCAN = 4000

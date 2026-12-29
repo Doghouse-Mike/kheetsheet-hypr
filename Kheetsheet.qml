@@ -6,13 +6,12 @@ import qs.Commons as Commons
 import "i18n.js" as I18n
 
 // Overlay plugin: shows the currently focused app's real keyboard shortcuts,
-// pulled live from com.kheetsheet.HyprDaemon (this project's own AT-SPI-reading
-// D-Bus service, ported from https://github.com/Doghouse-Mike/kheetsheet).
-// Talks to the daemon through session.py rather than a direct D-Bus binding:
-// Quickshell has no generic D-Bus client QML type (checked - only
-// Quickshell.DBusMenu exists, which is special-purpose). One session.py runs
-// per open and holds one D-Bus connection, because the daemon only accepts an
-// action from the connection that fetched the shortcuts.
+// pulled live from its accessibility tree (AT-SPI), ported from
+// https://github.com/Doghouse-Mike/kheetsheet.
+//
+// QML can't read AT-SPI itself, so each open starts session.py as a child
+// process, which reads the shortcuts and runs the one that's picked. They only
+// talk over the child's stdin/stdout, so no other program can ask for either.
 Item {
   id: root
 
@@ -39,9 +38,11 @@ Item {
   // principle as the native-overlay path.
   property bool builtinSource: false
 
-  // Bounds on what's accepted from the daemon before it's parsed/rendered -
-  // the daemon already bounds what it sends, but the QML side doesn't trust
-  // that alone (defense in depth against a stale/incompatible daemon build).
+  readonly property var helperCommand: ["/usr/bin/python3", "-I", "-B",
+    decodeURIComponent(Qt.resolvedUrl("session.py").toString().replace(/^file:\/\//, ""))]
+
+  // Bounds on what's accepted from session.py before it's parsed/rendered. It
+  // already bounds what it sends; this is a second check.
   readonly property int maxResponseChars: 2000000
   readonly property int maxItems: 2000
   readonly property int maxStringLen: 200
@@ -82,7 +83,7 @@ Item {
     rebuildModel()
   }
 
-  // Validates/clamps whatever the daemon sent before it ever reaches the
+  // Validates/clamps whatever session.py sent before it ever reaches the
   // model: caps item count and truncates each field's length, and coerces
   // non-string fields to strings rather than trusting the shape.
   function clampItems(rawItems) {
@@ -100,23 +101,17 @@ Item {
     return out
   }
 
-  // Maps one of the daemon's stable error_code values (see __main__.py) to
-  // localized display text. `raw` is the daemon's own English `error`
-  // string, used only as a last-resort fallback for a code this build
-  // doesn't recognize yet (e.g. talking to a newer/older daemon) - never
-  // shown as-is when a real code is present, so this is where all
-  // user-facing error strings actually live, not on the daemon.
-  function resolveDaemonError(code, app, raw) {
+  // Maps session.py's error_code values to localized text. `raw` is its own
+  // English `error`, used only for a code without a translation.
+  function resolveError(code, app, raw) {
     switch (code) {
       case "no_active_window": return I18n.tr("no_active_window")
       case "ydotool_missing": return I18n.tr("ydotool_missing")
       case "refocus_failed": return I18n.tr("refocus_failed")
       case "no_native_overlay": return I18n.tr("no_native_overlay", { app: app })
-      case "parse_error": return I18n.tr("parse_error")
-      case "daemon_unreachable": return I18n.tr("daemon_unreachable")
-      case "invalid_session": return I18n.tr("invalid_session")
+      case "consent_needed": return I18n.tr("consent_needed")
       case "send_failed": return I18n.tr("send_failed")
-      default: return raw || I18n.tr("daemon_unreachable")
+      default: return raw || I18n.tr("helper_failed")
     }
   }
 
@@ -138,12 +133,23 @@ Item {
       root.appName = typeof payload.app === "string" ? payload.app : ""
       root.items = clampItems(payload.items)
       root.builtinSource = payload.source === "builtin"
-      root.loadError = root.appName === "" ? I18n.tr("no_active_window") : ""
+      if (typeof payload.error_code === "string")
+        root.loadError = resolveError(payload.error_code, root.appName, "")
+      else
+        root.loadError = root.appName === "" ? I18n.tr("no_active_window") : ""
       rebuildModel()
     } catch (e) {
       endSession()
-      fail(I18n.tr("parse_error"))
+      fail(I18n.tr("helper_failed"))
     }
+  }
+
+  // The plugin is kept loaded so this runs at login: accessibility starts off
+  // then, and apps need a moment to register once it's on. It does nothing
+  // without the consent install.sh asks for.
+  Process {
+    command: root.helperCommand.concat(["enable"])
+    running: true
   }
 
   // One session.py process. The first line it prints is the shortcut list, the
@@ -160,8 +166,7 @@ Item {
       // "" until an action is sent, then "invoke" or "native".
       property string action: ""
 
-      command: ["/usr/bin/python3", "-I",
-                decodeURIComponent(Qt.resolvedUrl("session.py").toString().replace(/^file:\/\//, ""))]
+      command: root.helperCommand
       stdinEnabled: true
       stdout: SplitParser {
         onRead: function (line) {
@@ -185,7 +190,7 @@ Item {
           if (!proc.fetched) {
             root.loading = false
             fetchTimeout.stop()
-            root.fail(I18n.tr("daemon_unreachable"))
+            root.fail(I18n.tr("helper_failed"))
           } else if (proc.action === "native" && !proc.finished) {
             root.handleNativeResult("")
           }
@@ -215,16 +220,15 @@ Item {
   }
 
   // Kills a hung session rather than letting it (and the panel's "loading"
-  // state) sit forever if the daemon is wedged or unreachable in a way that
-  // doesn't fail fast.
+  // state) sit forever if an app is slow to answer.
   Timer {
     id: fetchTimeout
-    interval: 3000
+    interval: 4000
     onTriggered: {
       if (!root.loading) return
       root.loading = false
       endSession()
-      fail(I18n.tr("daemon_unreachable"))
+      fail(I18n.tr("helper_failed"))
     }
   }
 
@@ -239,13 +243,12 @@ Item {
     root.activate(listModel.get(root.selectedIndex).itemIndex)
   }
 
-  // Opt-in only, explicit and user-triggered - see HANDOVER.md for the full
-  // reasoning. This is the one path in the whole plugin that results in a
+  // Opt-in only, explicit and user-triggered. This is the one path in the whole plugin that results in a
   // real synthetic key event being sent to whatever app was focused, via
-  // the daemon's TryNativeOverlay. Closing this panel first (opened=false)
+  // session.py. Closing this panel first (opened=false)
   // is required, not cosmetic: WlrKeyboardFocus.Exclusive means this panel
   // holds real Wayland keyboard focus while shown, and the target app must
-  // hold it instead for the daemon's synthetic keypress to actually reach
+  // hold it instead for the synthetic keypress to actually reach
   // it rather than being swallowed here.
   //
   // Deliberately does not scrape or re-render whatever the app then shows -
@@ -257,7 +260,7 @@ Item {
     nativeTimeout.stop()
     var ok = false
     var shown = true
-    var errorCode = "daemon_unreachable"
+    var errorCode = "helper_failed"
     var errorApp = ""
     var errorRaw = ""
     if (line) {
@@ -271,12 +274,12 @@ Item {
         errorApp = typeof payload.app === "string" ? payload.app : ""
         errorRaw = typeof payload.error === "string" ? payload.error : ""
       } catch (e) {
-        errorCode = "parse_error"
+        errorCode = "helper_failed"
       }
     }
     if (!ok) {
       root.opened = true
-      root.loadError = resolveDaemonError(errorCode, errorApp, errorRaw)
+      root.loadError = resolveError(errorCode, errorApp, errorRaw)
       rebuildModel()
       Qt.callLater(function () { keyCatcher.forceActiveFocus() })
     } else if (!shown) {
@@ -285,19 +288,18 @@ Item {
       // plainly instead of just leaving the user looking at their desktop.
       root.opened = true
       root.loadError = I18n.tr("no_shortcuts_to_display", {
-        reason: resolveDaemonError(errorCode, errorApp, errorRaw)
+        reason: resolveError(errorCode, errorApp, errorRaw)
       })
       rebuildModel()
       Qt.callLater(function () { keyCatcher.forceActiveFocus() })
     }
   }
 
-  // Kills a hung native-overlay attempt (daemon wedged mid focus-cycle, or
-  // session.py itself stuck) instead of leaving the panel hidden indefinitely
+  // Kills a hung native-overlay attempt (session.py also limits itself) instead of leaving the panel hidden indefinitely
   // with no way back in.
   Timer {
     id: nativeTimeout
-    interval: 6000
+    interval: 7000
     onTriggered: {
       var proc = root.session
       if (!proc || proc.action !== "native") return
@@ -314,8 +316,8 @@ Item {
     root.loading = true
     root.loadError = ""
     // Release exclusive keyboard focus (hides this panel) so the target
-    // app can actually receive the synthetic keypress the daemon is about
-    // to send it. Only reopened by handleNativeResult() on failure.
+    // app can actually receive the synthetic keypress session.py is
+    // about to send it. Only reopened by handleNativeResult() on failure.
     root.opened = false
     nativeTimeout.restart()
   }
@@ -454,9 +456,9 @@ Item {
           // before this overlay opened, to try its own native shortcuts
           // dialog (GTK4/libadwaita apps commonly have one on
           // Ctrl+Shift+/). That dialog is left on screen as-is, unthemed -
-          // this project doesn't read or re-render it. See HANDOVER.md.
+          // this project doesn't read or re-render it.
           Text {
-            visible: !root.nativeAttempted
+            visible: !root.nativeAttempted && root.session !== null
             width: parent.width
             wrapMode: Text.WordWrap
             textFormat: Text.PlainText

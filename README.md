@@ -11,26 +11,17 @@ Same idea, same underlying mechanism (AT-SPI - the same thing screen readers use
 ## Install
 
 ```
-git clone git@github.com:Doghouse-Mike/kheetsheet-hypr.git
-cd kheetsheet-hypr
-./install.sh
-```
-
-(No `git`, or prefer not to use it? Use GitHub's own "Download ZIP" button on this page instead, extract it, and `cd` into the extracted folder before running `./install.sh`.)
-
-This installs the daemon as a systemd user service, copies the plugin into `~/.config/omarchy/plugins/`, and enables it in `~/.config/omarchy/shell.json`. It does **not** bind a hotkey - see the printed instructions at the end (no single default key is safe across every Omarchy install; two different "obvious" defaults were both already taken on the machine this was developed on).
-
-`install.sh` copies the daemon to a durable location (`~/.local/share/kheetsheet-hypr/daemon`) rather than running it out of wherever you happened to clone or download this repo - once it finishes, this checkout/extracted folder can be deleted safely. It'll also ask for explicit consent before enabling system accessibility (AT-SPI) - see [Privacy](#privacy) below for what that means and how to undo it.
-
-**Installing via the Omarchy plugin marketplace instead?**
-
-```
 omarchy plugin add https://github.com/Doghouse-Mike/kheetsheet-hypr
+~/.config/omarchy/plugins/doghouse-mike.kheetsheet-hypr/install.sh
 ```
 
-This only clones this repo into `~/.config/omarchy/plugins/doghouse-mike.kheetsheet-hypr/` and enables the manifest - it does **not** run `install.sh`, so the backend daemon this plugin depends on won't be running yet and the overlay will always show "no shortcuts found." Run `./install.sh` from inside that cloned directory once, manually, to finish setup - it's safe to run it from there directly (it stages everything before touching that directory, and copies the daemon out to its own durable location first).
+The first command downloads the plugin. The second checks its dependencies, asks before turning on accessibility (see [Privacy](#privacy)), and enables the plugin through Omarchy. It doesn't replace or delete the plugin folder, and there is no background service.
 
-**Upgrading from before 0.2.0?** The plugin ID changed from `doghouse-mike.kheetsheet` to `doghouse-mike.kheetsheet-hypr`. After running `./install.sh`, remove the old copy with `omarchy plugin remove doghouse-mike.kheetsheet`, change the ID in your `o.bind(...)` line in `~/.config/hypr/bindings.lua`, and run `hyprctl reload`.
+It does **not** bind a hotkey: no single default is free on every Omarchy setup, so it prints the line to add instead.
+
+You can also run `./install.sh` from a clone or extracted ZIP somewhere else. It then copies the plugin's files into `~/.config/omarchy/plugins/`, unless that folder is already a git checkout, which it leaves alone.
+
+**Upgrading?** Run `install.sh` again, then `omarchy restart shell`. From before 0.3.0, this also removes the background service those versions used. From before 0.2.0, the plugin ID changed too: remove the old copy with `omarchy plugin remove doghouse-mike.kheetsheet`, change the ID in your `o.bind(...)` line in `~/.config/hypr/bindings.lua`, and run `hyprctl reload`.
 
 Test without a hotkey at all:
 
@@ -40,28 +31,25 @@ omarchy-shell shell toggle doghouse-mike.kheetsheet-hypr '{}'
 
 ## Status
 
-Early / in development. The daemon and plugin both work end-to-end on the machine this was built and tested on (Omarchy 4.0.1, Hyprland 0.56.2) and a separate, definite "potato" class laptop running the same setup. Not yet packaged for general install beyond `install.sh`. 
+Early / in development. It works end-to-end on the machine this was built and tested on (Omarchy 4.0.1, Hyprland 0.56.2) and a separate, definite "potato" class laptop running the same setup. Not yet packaged for general install beyond `install.sh`.
 
 ## Dependencies
 
 - `python-gobject` + AT-SPI typelib (`at-spi2-core`)
-- `python-dbus`
 - `hyprctl` (part of Hyprland)
 - `busctl` (part of systemd)
 - `omarchy-shell` (part of Omarchy)
 - `ydotool` + a running `ydotoold` - soft/optional, only needed for the opt-in native-overlay fallback
 
-`install.sh` checks for all of these (the first four are hard requirements; `ydotool` is checked separately, since it's only needed if you actually use the fallback). If `python-gobject`, `at-spi2-core`, `python-dbus`, or `ydotool` are missing, it offers to install them with `pacman` (asks first, shows the exact command) - `ydotool` is still optional even so, declining just leaves the fallback unavailable rather than failing the install. `hyprctl`/`busctl`/`omarchy-shell` are never auto-installed - missing any of those means this isn't actually running on Omarchy/Hyprland, which is outside what the installer should try to fix for you. `ydotoold` itself is checked at runtime instead of install time, since it's commonly started by another tool rather than at boot.
+`install.sh` checks for these. If `python-gobject`/`at-spi2-core` or the optional `ydotool` are missing, it shows the `pacman` command and asks before running it. Without `hyprctl`, `busctl` or `omarchy-shell` it stops, since that means this isn't Omarchy on Hyprland. Whether `ydotoold` is running is only checked when you use the fallback.
 
 ## Removal
 
 ```
-./install.sh --uninstall
+~/.config/omarchy/plugins/doghouse-mike.kheetsheet-hypr/install.sh --uninstall
 ```
 
-Stops and removes the systemd service, removes the installed plugin and daemon copies, removes the `shell.json` entry, and (if kheetsheet was the one that turned it on - see [Privacy](#privacy)) offers to disable system accessibility again. Safe to run more than once. Then remove the `o.bind(...)` line you added for it from `~/.config/hypr/bindings.lua` and run `hyprctl reload` - that part's still manual, since this project doesn't touch your keybindings file on its own.
-
-(`--uninstall` needs this repo's `install.sh` present somewhere on disk - it's not itself installed anywhere. If you've already deleted your clone, the equivalent manual steps are: `systemctl --user disable --now kheetsheet-hypr-daemon.service`, remove `~/.config/systemd/user/kheetsheet-hypr-daemon.service`, `systemctl --user daemon-reload`, `omarchy plugin remove doghouse-mike.kheetsheet-hypr`, remove `~/.local/share/kheetsheet-hypr/`, and remove `~/.config/kheetsheet-hypr/`.)
+This offers to turn accessibility off again if it was off before kheetsheet, deletes `~/.config/kheetsheet-hypr/`, and removes the plugin with `omarchy plugin remove`, which asks first. Then remove your `o.bind(...)` line from `~/.config/hypr/bindings.lua` and run `hyprctl reload`.
 
 ## Usage
 
@@ -82,7 +70,7 @@ Building an app and want it to show up here? See [COMPATIBILITY.md](COMPATIBILIT
 
 ## Native-overlay fallback (opt-in)
 
-For apps with no exposed menu at all, the "no shortcuts found" state offers a link: "Try {app}'s own shortcuts overlay." Only if the user clicks it (or presses Enter on that empty state), the daemon:
+For apps with no exposed menu at all, the "no shortcuts found" state offers a link: "Try {app}'s own shortcuts overlay." Only if the user clicks it (or presses Enter on that empty state), kheetsheet:
 
 1. Refocuses the app that was focused before the overlay opened.
 2. Sends it a real synthetic `Ctrl+Shift+/` via `ydotool` (kernel-level `uinput` injection)
@@ -95,22 +83,26 @@ This is the *one* piece of the whole project that injects real input rather than
 
 ## Architecture
 
-- `daemon/kheetsheet_hyprd/service.py` - AT-SPI tree walk, GTK/Qt accelerator normalization, Flatpak pid-matching fallback. Ported from upstream, includes one fix found during porting: some apps (confirmed: Okular) register *two* AT-SPI application objects under the same pid, one real and one an empty stub, and which one gets enumerated first isn't controllable - the matcher now prefers whichever has children instead of returning on the first pid hit.
-- `daemon/kheetsheet_hyprd/hypr.py` - synchronous `hyprctl -j activewindow` query.
-- `daemon/kheetsheet_hyprd/native_overlay.py` - the opt-in fallback: Hyprland-Lua-API window focusing (`hl.dsp.window.cycle_next()` in a loop - there's no selector-based focus dispatcher in this Hyprland version's Lua API, reverse-engineered live, see HANDOVER.md) and the `ydotool`-based synthetic key send that triggers the app's own dialog. Nothing here reads or renders that dialog's contents.
-- `daemon/kheetsheet_hyprd/terminal_shortcuts.py` - the narrow terminal `/proc`-walk fallback (nvim/tmux only) described under "App compatibility" above.
-- `daemon/kheetsheet_hyprd/__main__.py` - the D-Bus service (`com.kheetsheet.HyprDaemon` at `/KheetSheet` - its own bus name, so it can run alongside upstream's `com.kheetsheet.Daemon`). `GetShortcuts`/`InvokeShortcut` mirror upstream's pull model; `TryNativeOverlay` is new, for the native-overlay fallback above. Both `InvokeShortcut` and `TryNativeOverlay` require a short-lived, single-use token that `GetShortcuts` hands out - a caller can't invoke either cold - and that token is further bound to the D-Bus unique sender name of whichever client called `GetShortcuts()`, so a different session-bus client can't grab and reuse a token that isn't theirs.
-- `manifest.json` / `Kheetsheet.qml` (repo root) - the Omarchy Quickshell overlay plugin. Talks to the daemon through `session.py`, since Quickshell has no generic D-Bus client QML type - only a special-purpose `DBusMenu` module. Kept at the repo root (rather than nested under a plugin-id folder) so this repo satisfies the Omarchy plugin marketplace's "manifest.json at repository root" convention.
-- `session.py` (repo root) - a small helper the panel runs once per open. It holds one D-Bus connection for the fetch and the action that follows, which the token check above requires, and exits when the panel closes. The token never leaves it.
-- `systemd/kheetsheet-hypr-daemon.service` - the installed user unit (template; `install.sh` fills in the real path).
+There is no daemon, D-Bus service or socket. Each time the panel opens it starts `session.py` as its own child process, and the two only talk over that process's stdin and stdout. Another program can ask the Omarchy shell to open the panel, but there is nothing it can call to read shortcuts, run one, or send a keypress.
+
+- `manifest.json` / `Kheetsheet.qml` - the Omarchy overlay plugin. It's kept loaded so it can turn accessibility on at login, if you agreed to that.
+- `session.py` - one panel session: reads the focused app's shortcuts, prints them, waits for at most one command (run a shortcut, or try the app's own overlay), and exits.
+- `helper/accessibility.py` - AT-SPI tree walk, GTK/Qt accelerator normalization, Flatpak pid-matching fallback. Ported from upstream, with one fix: some apps (confirmed: Okular) register *two* AT-SPI application objects under the same pid, one of them an empty stub, so the matcher prefers the one with children.
+- `helper/hypr.py` - `hyprctl -j activewindow` query.
+- `helper/native_overlay.py` - the opt-in fallback: refocuses the app's window and sends the key combination with `ydotool`. Nothing here reads that dialog's contents.
+- `helper/terminal_shortcuts.py` - the narrow terminal fallback (nvim/tmux only) described under "App compatibility" above.
+
+An app decides what its accessibility tree and window titles contain, so reading them is limited: 20,000 nodes and 2 seconds per read, 1,000 shortcuts, 300 characters per string, and half a second per call to the app. `hyprctl` output is read in pieces and cut off at its limit. As a backstop, `session.py` is stopped after 3 seconds of reading or 6 seconds of running an action, and can't use more than 512 MB of memory.
+
+Tests: `python3 -m unittest discover -s tests -v`
 
 ## Privacy
 
-Same as upstream for the normal path: no network calls, nothing written to disk, nothing retained once the overlay closes. See upstream's README for the full reasoning - it all still applies here unchanged.
+Same as upstream for the normal path: no network calls, nothing written to disk (apart from your answer about accessibility), nothing retained once the overlay closes. See upstream's README for the full reasoning - it all still applies here unchanged.
 
 The opt-in native-overlay fallback is the one deliberate exception, and it's still narrow: it sends one real keypress to the app that was already focused (nothing else) and leaves it to show its own dialog - kheetsheet never reads or retains anything from it. No network calls or disk writes happen there either. It only ever runs when explicitly triggered - see "Native-overlay fallback" above for the full reasoning on why this exists as opt-in rather than automatic.
 
-**Accessibility (AT-SPI) is enabled system-wide, with your consent, at install time.** The daemon's whole mechanism depends on `org.a11y.Status.IsEnabled` being on - once it is, any AT-SPI-aware app or tool on your session can read other apps' accessibility trees, not just kheetsheet. `install.sh` explains this and asks before doing anything; declining aborts the install with nothing changed. It stays enabled until you log out, reboot, or explicitly turn it off - `./install.sh --uninstall` offers to, if kheetsheet was the one that turned it on in the first place (if it was already on for some other reason, uninstalling leaves it alone and says so).
+**Accessibility (AT-SPI) is turned on for your whole session, with your consent.** kheetsheet can't read shortcuts without it. While it's on, any program running as you can read and operate other apps through it, not just kheetsheet. `install.sh` explains this and asks first; if you decline, it stays as it was. Accessibility starts off at each login, so the plugin turns it on again when the Omarchy shell starts, and when you open the panel. `install.sh --uninstall` offers to turn it off, if it was off before kheetsheet was installed.
 
 The terminal `/proc`-walk fallback (see "App compatibility") only ever reads process names (`nvim`/`tmux`, via `/proc/<pid>/stat`) to decide whether to show a hardcoded keymap - it never reads terminal content, scrollback, or any other process's data.
 

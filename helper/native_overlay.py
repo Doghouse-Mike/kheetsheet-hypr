@@ -19,7 +19,7 @@ def _hypr_command(command):
     # Hyprland's IPC on this version routes plain "dispatch <text>" through
     # an embedded Lua evaluator (`return hl.dispatch(<text>)`), not the
     # classic space-separated dispatcher syntax - confirmed by reverse-
-    # engineering the real API live (see HANDOVER.md). No selector-based
+    # engineering the real API live. No selector-based
     # "focus this window" dispatcher exists in it; window.cycle_next() is
     # the reliable, selector-free way to move focus.
     path = _hypr_socket_path()
@@ -88,7 +88,7 @@ def window_snapshot():
 
     Used only to detect *whether a new window appeared* after triggering an
     app's native shortcuts overlay - never to read what's inside it. Kept
-    content-blind on purpose (see HANDOVER.md session 7): this project reads
+    content-blind on purpose: this project reads
     AT-SPI content for its own panel, but the opt-in native-overlay path is
     meant to trigger the target app's own dialog and leave it alone,
     unscraped.
@@ -96,8 +96,8 @@ def window_snapshot():
     Only half the detection story as of session 11's live testing: some
     apps (confirmed: Nautilus on GNOME 50+) present the dialog as an
     in-window AdwDialog rather than a new toplevel, which this can never
-    see - __main__.py's TryNativeOverlay also checks
-    service.has_dialog_descendant() (an equally content-blind AT-SPI
+    see - session.py's try_native_overlay also checks
+    accessibility.has_dialog_descendant() (an equally content-blind AT-SPI
     presence check) alongside this.
     """
     out = run_hyprctl_bounded(["-j", "clients"], max_bytes=2_000_000)
@@ -114,13 +114,13 @@ def _ydotool_key(sequence):
         return False
     try:
         subprocess.run(["ydotool", "key"] + sequence, timeout=2, check=True,
-                        capture_output=True)
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return True
     except Exception:
         # Most common real-world cause: ydotoold isn't running (it's not a
         # systemd-managed service on every system - installed as a
         # dependency of unrelated tools sometimes, like voxtype here).
-        # Surfaced to the caller as a plain False; TryNativeOverlay turns
+        # Surfaced to the caller as a plain False; session.py turns
         # that into a specific, honest error message rather than pretending
         # the dialog just didn't exist.
         return False
